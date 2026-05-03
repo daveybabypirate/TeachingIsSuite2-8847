@@ -1,35 +1,44 @@
-# Student Portal Task — COMPLETE
+# Data Export & Reporting — Task Plan
 
-## What was built
+## Feature 1: Grade Export (CSV)
+- util: `src/web/lib/exportCsv.ts`
+  - `exportAssignmentCSV(assignment)` → Student Name, Score, Letter Grade, Feedback
+  - `exportClassroomCSV(classroom, assignments)` → Student Name, A1 Score, A2 Score, ..., Average
+- Add "Export CSV" button to Assignments page (per-assignment + classroom-wide)
+- Add "Export CSV" button to Insights page (class view + student view)
+- Pure browser: Blob + anchor.click(), no backend needed
 
-### DB Migration (0002_student_portal.sql)
-- assignments: +question, +answer_key, +rubric
-- graded_responses: +letter_grade, +status, +user_id (auth user FK)
+## Feature 2: Print Report (HTML)
+- `src/web/components/PrintReport.tsx` — renders into a hidden iframe or window.open()
+- Shows: student name, classroom, date range, overall avg + grade trend, per-assignment breakdown, strengths/weaknesses/missing concepts
+- `@media print` CSS: white bg, black text, no nav chrome
+- "Print Report" button on Insights > student view
 
-### Backend Routes (src/api/index.ts)
-- GET  /student/me
-- GET  /student/classrooms
-- GET  /student/classrooms/:id/assignments (with myResponse for each)
-- POST /student/assignments/:id/submit (→ pending → AI graded async)
-- GET  /student/assignments/:id/response
-- GET  /student/progress (score trend per classroom)
-- Role: students blocked from all teacher write routes (403)
-- Role: teachers blocked from all /student/* routes (403)
+## Feature 3: Standards Alignment
+- DB migration 0003: `assignments.standards TEXT`, `lessons.standards TEXT`
+- Schema update: add `standards` field
+- Assignments create form: dropdown (CCSS.ELA, CCSS.MATH, NGSS, Custom)
+- Lessons create form: same dropdown
+- Grade prompt update: include standards context if set
+- Assignment card UI: show standards tag if set
 
-### Frontend
-- StudentLayout.tsx — teal accent oklch(0.65 0.18 185), 3 nav items
-- StudentClasses.tsx — enrolled classrooms list
-- StudentAssignments.tsx — submit answer, view graded result w/ score+feedback+strengths/weaknesses
-- StudentProgress.tsx — SVG score trend chart per classroom
-- app.tsx — role-based routing (student → /student/*, teacher → existing)
-- Join.tsx — redirects to /student/classes after join
+## Feature 4: Google Classroom Roster Import
+- Need Google OAuth client credentials (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
+- better-auth already has socialProviders.google scaffold in auth.ts
+- Flow: teacher clicks "Import from Google Classroom" → OAuth popup → callback → fetch roster via Google Classroom API → import students
+- Backend: GET /classrooms/:id/import-google (initiates OAuth) + GET /auth/google/callback (existing better-auth route)
+- Frontend: Classrooms page import button → popup window approach
+- Use Google Classroom API: GET https://classroom.googleapis.com/v1/courses/:courseId/students
+- Need GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET env vars → ask user
 
-## Verified
-- ✅ Student login → routes to /student/classes  
-- ✅ Teacher login → routes to /dashboard
-- ✅ Student classrooms, assignments APIs work
-- ✅ Submit → pending → auto-graded (AI) → grade shows
-- ✅ Progress chart with teal SVG
-- ✅ Students can't POST to teacher endpoints (403)
-- ✅ Teachers can't hit /student/* endpoints (403)
-- ✅ Zero TypeScript errors
+## Execution Order
+1. CSV export util + Assignments/Insights buttons (pure frontend, no DB)
+2. Print report component
+3. Standards migration + schema + forms + AI prompt 
+4. Google import (needs OAuth creds)
+
+## Status
+- [ ] Feature 1: CSV Export
+- [ ] Feature 2: Print Report  
+- [ ] Feature 3: Standards
+- [ ] Feature 4: Google Import

@@ -21,6 +21,8 @@ export default function Lessons() {
     subject: "",
     lessonLength: "45",
     objective: "",
+    standards: "",
+    customStandard: "",
   });
 
   const [generated, setGenerated] = useState<{
@@ -71,7 +73,7 @@ export default function Lessons() {
     setSavedLessonId(lessonId);
     setGenerated(null);
     setShowForm(false);
-    setForm({ classroomId: "", topic: "", gradeLevel: "", subject: "", lessonLength: "45", objective: "" });
+    setForm({ classroomId: "", topic: "", gradeLevel: "", subject: "", lessonLength: "45", objective: "", standards: "", customStandard: "" });
   }
 
   const gradeLevels = ["K Grade", "1st Grade", "2nd Grade", "3rd Grade", "4th Grade", "5th Grade", "6th Grade", "7th Grade", "8th Grade", "9th Grade", "10th Grade", "11th Grade", "12th Grade", "College"];
@@ -169,6 +171,33 @@ export default function Lessons() {
               rows={2}
               style={textareaStyle}
             />
+          </div>
+
+          <div style={{ marginBottom: "16px" }}>
+            <label style={labelStyle}>Standards Alignment (optional)</label>
+            <div style={{ display: "flex", gap: "10px", alignItems: "flex-start" }}>
+              <select
+                value={form.standards}
+                onChange={(e) => setForm({ ...form, standards: e.target.value, customStandard: "" })}
+                style={{ ...selectStyle, minWidth: "260px" }}
+              >
+                {[
+                  { value: "", label: "None" },
+                  { value: "CCSS.ELA", label: "Common Core ELA (CCSS.ELA)" },
+                  { value: "CCSS.MATH", label: "Common Core Math (CCSS.MATH)" },
+                  { value: "NGSS", label: "Next Generation Science Standards (NGSS)" },
+                  { value: "CUSTOM", label: "Custom (type below)" },
+                ].map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
+              {form.standards === "CUSTOM" && (
+                <input
+                  value={form.customStandard}
+                  onChange={(e) => setForm({ ...form, customStandard: e.target.value })}
+                  placeholder="e.g. State Standard 7.ELA.3"
+                  style={{ ...inputStyle, flex: 1 }}
+                />
+              )}
+            </div>
           </div>
 
           <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>

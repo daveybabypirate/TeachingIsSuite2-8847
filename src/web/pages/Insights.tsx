@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useStore } from "../store";
-import { BarChart3, TrendingUp, TrendingDown, AlertCircle, CheckCircle2, User, ArrowRight } from "lucide-react";
+import { BarChart3, TrendingUp, TrendingDown, AlertCircle, CheckCircle2, User, ArrowRight, Download, Printer } from "lucide-react";
 import { Gradebadge, ScoreBar } from "../components/ui/GradeBadge";
+import { exportClassroomCsv, exportAssignmentCsv } from "../lib/exportCsv";
+import { printStudentReport } from "../lib/printReport";
 
 export default function Insights() {
   const classrooms = useStore((s) => s.classrooms);
@@ -106,6 +108,59 @@ export default function Insights() {
             ))}
           </select>
         )}
+
+        {/* Action buttons */}
+        <div style={{ marginLeft: "auto", display: "flex", gap: "8px" }}>
+          {view === "class" && selectedClassroom && clsAssignments.length > 0 && (
+            <button
+              onClick={() => exportClassroomCsv(selectedClassroom, assignments)}
+              style={{ display: "flex", alignItems: "center", gap: "6px", padding: "7px 14px", background: "oklch(0.14 0.04 145)", border: "1px solid oklch(0.28 0.10 145)", borderRadius: "7px", color: "oklch(0.68 0.18 145)", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
+            >
+              <Download size={13} /> Export Class CSV
+            </button>
+          )}
+          {view === "student" && selectedStudentData && selectedClassroom && (
+            <>
+              <button
+                onClick={() => {
+                  // Export just this student's data as CSV
+                  const rows = [["Student Name", "Assignment", "Score", "Letter Grade", "Feedback"]];
+                  for (const r of selectedStudentData.responses as any[]) {
+                    const asgn = clsAssignments.find((a) => a.gradedResponses.some((gr: any) => gr.studentId === r.studentId && gr.score === r.score));
+                    rows.push([selectedStudentData.student.name, asgn?.title ?? "—", String(r.score), r.letterGrade ?? "—", r.feedback ?? ""]);
+                  }
+                  const csv = rows.map((r) => r.map((v) => v.includes(",") || v.includes('"') ? `"${v.replace(/"/g, '""')}"` : v).join(",")).join("\n");
+                  const blob = new Blob([csv], { type: "text/csv" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url; a.download = `grades_${selectedStudentData.student.name.replace(/ /g, "_")}.csv`; a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                style={{ display: "flex", alignItems: "center", gap: "6px", padding: "7px 14px", background: "oklch(0.14 0.04 145)", border: "1px solid oklch(0.28 0.10 145)", borderRadius: "7px", color: "oklch(0.68 0.18 145)", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
+              >
+                <Download size={13} /> Export CSV
+              </button>
+              <button
+                onClick={() => {
+                  const responses = (selectedStudentData.responses as any[]).map((r) => {
+                    const asgn = clsAssignments.find((a) => a.gradedResponses.some((gr: any) => gr.studentId === r.studentId && gr.score === r.score));
+                    return { ...r, assignmentTitle: asgn?.title ?? "Assignment", assignmentDate: asgn?.createdAt ?? new Date().toISOString() };
+                  });
+                  printStudentReport({
+                    student: selectedStudentData.student,
+                    classroom: selectedClassroom,
+                    assignments: clsAssignments,
+                    responses,
+                    generatedDate: new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }),
+                  });
+                }}
+                style={{ display: "flex", alignItems: "center", gap: "6px", padding: "7px 14px", background: "oklch(0.16 0.04 250)", border: "1px solid oklch(0.28 0.08 250)", borderRadius: "7px", color: "oklch(0.70 0.18 250)", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
+              >
+                <Printer size={13} /> Print Report
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {clsAssignments.length === 0 ? (
@@ -127,7 +182,7 @@ export default function Insights() {
           onSelectStudent={(id) => { setSelectedStudentId(id); setView("student"); }}
         />
       ) : selectedStudentData ? (
-        <StudentInsights data={selectedStudentData} clsAssignments={clsAssignments} classAvg={avg} />
+        <StudentInsights data={selectedStudentData} clsAssignments={clsAssignments} classAvg={avg} classroom={selectedClassroom} />
       ) : (
         <div style={{ textAlign: "center", padding: "60px 20px", color: "oklch(0.40 0.04 230)", background: "var(--card)", border: "1px solid var(--border)", borderRadius: "10px" }}>
           <User size={40} style={{ margin: "0 auto 12px", opacity: 0.3 }} />
@@ -295,7 +350,7 @@ function ClassInsights({ avg, allResponses, gradeDistribution, topWeaknesses, to
   );
 }
 
-function StudentInsights({ data, clsAssignments, classAvg }: { data: any; clsAssignments: any[]; classAvg: number | null }) {
+function StudentInsights({ data, clsAssignments, classAvg, classroom }: { data: any; clsAssignments: any[]; classAvg: number | null; classroom?: any }) {
   const responses = data.responses as any[];
   const recentScores = [...responses].sort((a, b) => 0).slice(-5);
 
@@ -328,6 +383,26 @@ function StudentInsights({ data, clsAssignments, classAvg }: { data: any; clsAss
           </div>
         </div>
         {data.grade && <Gradebadge grade={data.grade} score={data.avg} />}
+        {classroom && (
+          <button
+            onClick={() => {
+              const responses = (data.responses as any[]).map((r: any) => {
+                const asgn = clsAssignments.find((a: any) => a.gradedResponses.some((gr: any) => gr.studentId === r.studentId && gr.score === r.score));
+                return { ...r, assignmentTitle: asgn?.title ?? "Assignment", assignmentDate: asgn?.createdAt ?? new Date().toISOString() };
+              });
+              printStudentReport({
+                student: data.student,
+                classroom,
+                assignments: clsAssignments,
+                responses,
+                generatedDate: new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }),
+              });
+            }}
+            style={{ display: "flex", alignItems: "center", gap: "6px", padding: "8px 14px", background: "oklch(0.16 0.04 250)", border: "1px solid oklch(0.28 0.08 250)", borderRadius: "7px", color: "oklch(0.70 0.18 250)", fontSize: "12px", fontWeight: 600, cursor: "pointer", flexShrink: 0 }}
+          >
+            <Printer size={13} /> Print Report
+          </button>
+        )}
       </div>
 
       {responses.length === 0 ? (

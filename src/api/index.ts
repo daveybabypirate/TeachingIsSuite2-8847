@@ -366,6 +366,10 @@ const CreateAssignmentSchema = z.object({
   lessonId: z.string().optional(),
   title: z.string().min(1),
   description: z.string().optional(),
+  question: z.string().optional(),
+  answerKey: z.string().optional(),
+  rubric: z.string().optional(),
+  standards: z.string().optional(),
   type: z.enum(["quiz", "essay", "short-answer", "project"]).optional(),
   dueDate: z.string().optional(),
   status: z.enum(["draft", "active", "closed"]).optional(),
@@ -395,6 +399,10 @@ app.post("/assignments", requireAuth, async (c) => {
     lessonId: parsed.data.lessonId ?? null,
     title: parsed.data.title,
     description: parsed.data.description ?? null,
+    question: parsed.data.question ?? null,
+    answerKey: parsed.data.answerKey ?? null,
+    rubric: parsed.data.rubric ?? null,
+    standards: parsed.data.standards ?? null,
     type: (parsed.data.type ?? "short-answer") as "quiz" | "essay" | "short-answer" | "project",
     dueDate: parsed.data.dueDate ?? null,
     status: (parsed.data.status ?? "draft") as "draft" | "active" | "closed",
@@ -552,10 +560,11 @@ async function gradeOne(params: {
   question: string;
   answerKey: string;
   rubric: string;
+  standards?: string;
   gatewayBaseURL: string;
   gatewayApiKey: string;
 }): Promise<GradeResult | GradeError> {
-  const { studentId, studentName, rawAnswer, question, answerKey, rubric } = params;
+  const { studentId, studentName, rawAnswer, question, answerKey, rubric, standards } = params;
 
   const openaiProvider = createOpenAI({
     baseURL: params.gatewayBaseURL,
@@ -566,6 +575,10 @@ async function gradeOne(params: {
   const systemPrompt = `You are an expert educational grader. Grade student responses accurately and constructively.
 Return ONLY valid JSON — no markdown fences, no extra text.`;
 
+  const standardsClause = standards
+    ? `\nStandards Alignment: ${standards}\nEvaluate whether the response meets this standard. Note any standard-specific gaps in missingConcepts.`
+    : "";
+
   const userPrompt = `Grade the following student response.
 
 Assignment Question:
@@ -575,7 +588,7 @@ Answer Key:
 ${answerKey}
 
 Rubric:
-${rubric || "Score holistically based on accuracy, completeness, and use of key concepts."}
+${rubric || "Score holistically based on accuracy, completeness, and use of key concepts."}${standardsClause}
 
 Student Answer:
 ${rawAnswer || "(no response provided)"}
@@ -673,6 +686,7 @@ app.post("/assignments/:id/grade-bulk", requireAuth, async (c) => {
   const question = parsed.data.question || assignment.description || assignment.title;
   const answerKey = parsed.data.answerKey || "";
   const rubric = parsed.data.rubric || "";
+  const standards = (parsed.data as any).standards || assignment.rubric || undefined; // standards from body or assignment
 
   // Stream NDJSON back — each line is a JSON event
   const stream = new ReadableStream({
@@ -694,6 +708,7 @@ app.post("/assignments/:id/grade-bulk", requireAuth, async (c) => {
           question,
           answerKey,
           rubric,
+          standards,
           gatewayBaseURL,
           gatewayApiKey,
         })
@@ -746,6 +761,108 @@ app.post("/assignments/:id/grade-bulk", requireAuth, async (c) => {
       "Access-Control-Allow-Origin": "*",
     },
   });
+});
+
+// ─── google classroom oauth ───────────────────────────────────────────────────
+
+const GOOGLE_SCOPES = [
+  "https://www.googleapis.com/auth/classroom.rosters.readonly",
+  "https://www.googleapis.com/auth/classroom.courses.readonly",
+].join(" ");
+
+// Step 1: Redirect to Google OAuth
+app.get("/google/classroom/auth", requireAuth, async (c) => {
+  const clientId = c.env.GOOGLE_CLIENT_ID;
+  if (!clientId) return c.json(err("Google OAuth not configured. Add GOOGLE_CLIENT_ID to environment."), 503);
+
+  const origin = new URL(c.req.raw.url).origin;
+  const redirectUri = `${origin}/api/google/classroom/callback`;
+  const state = c.get("userId"); // use userId as state for callback verification
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: GOOGLE_SCOPES,
+    access_type: "online",
+    state,
+    prompt: "select_account",
+  });
+
+  return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+});
+
+// Step 2: OAuth callback — exchange code for token, store temporarily
+app.get("/google/classroom/callback", async (c) => {
+  const code = c.req.query("code");
+  const state = c.req.query("state"); // userId
+  const origin = new URL(c.req.raw.url).origin;
+
+  if (!code) return c.html(`<script>window.opener?.postMessage({type:'google-auth-error',error:'No auth code'}, '*'); window.close();</script>`);
+
+  const clientId = c.env.GOOGLE_CLIENT_ID!;
+  const clientSecret = c.env.GOOGLE_CLIENT_SECRET!;
+  const redirectUri = `${origin}/api/google/classroom/callback`;
+
+  try {
+    // Exchange code for token
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }),
+    });
+    const tokenData = await tokenRes.json() as any;
+    if (!tokenData.access_token) {
+      return c.html(`<script>window.opener?.postMessage({type:'google-auth-error',error:${JSON.stringify(tokenData.error_description ?? "Token exchange failed")}}, '*'); window.close();</script>`);
+    }
+
+    // Fetch Google Classroom courses for this teacher
+    const coursesRes = await fetch("https://classroom.googleapis.com/v1/courses?teacherId=me&courseStates=ACTIVE", {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    const coursesData = await coursesRes.json() as any;
+
+    const courses = (coursesData.courses ?? []).map((c: any) => ({
+      id: c.id,
+      name: c.name,
+      section: c.section ?? null,
+      subject: c.description ?? null,
+    }));
+
+    return c.html(`<script>
+      window.opener?.postMessage({
+        type: 'google-auth-success',
+        token: ${JSON.stringify(tokenData.access_token)},
+        courses: ${JSON.stringify(courses)}
+      }, '*');
+      window.close();
+    </script>`);
+  } catch (e: any) {
+    return c.html(`<script>window.opener?.postMessage({type:'google-auth-error',error:${JSON.stringify(e?.message ?? "Unknown error")}}, '*'); window.close();</script>`);
+  }
+});
+
+// Step 3: Fetch roster for a specific Google Classroom course
+app.post("/google/classroom/roster", requireAuth, async (c) => {
+  const body = await c.req.json().catch(() => null) as { token: string; courseId: string } | null;
+  if (!body?.token || !body?.courseId) return c.json(err("token and courseId required"), 400);
+
+  try {
+    const res = await fetch(`https://classroom.googleapis.com/v1/courses/${body.courseId}/students`, {
+      headers: { Authorization: `Bearer ${body.token}` },
+    });
+    const data = await res.json() as any;
+    if (!res.ok) return c.json(err(data.error?.message ?? "Failed to fetch roster"), 502);
+
+    const students = (data.students ?? []).map((s: any) => ({
+      name: s.profile?.name?.fullName ?? "Unknown",
+      email: s.profile?.emailAddress ?? null,
+    }));
+
+    return c.json(ok(students));
+  } catch (e: any) {
+    return c.json(err(e?.message ?? "Failed to fetch roster"), 500);
+  }
 });
 
 // ─── student auth middleware ──────────────────────────────────────────────────
@@ -935,6 +1052,7 @@ app.post("/student/assignments/:id/submit", requireStudentAuth, async (c) => {
         question: asg.question ?? asg.title,
         answerKey: asg.answerKey ?? asg.description ?? "",
         rubric: asg.rubric ?? "",
+        standards: (asg as any).standards ?? undefined,
         gatewayBaseURL,
         gatewayApiKey,
       });

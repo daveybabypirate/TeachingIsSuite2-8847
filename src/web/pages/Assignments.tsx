@@ -1,8 +1,39 @@
 import { useState } from "react";
 import { useStore } from "../store";
-import { Plus, ClipboardList, X, ChevronDown, ChevronUp } from "lucide-react";
+import { Plus, ClipboardList, X, ChevronDown, ChevronUp, Download, Award } from "lucide-react";
 import { Gradebadge, ScoreBar, StatusBadge } from "../components/ui/GradeBadge";
 import { Link } from "wouter";
+import { exportAssignmentCsv, exportClassroomCsv } from "../lib/exportCsv";
+
+const STANDARDS = [
+  { value: "", label: "None" },
+  { value: "CCSS.ELA", label: "Common Core ELA (CCSS.ELA)" },
+  { value: "CCSS.MATH", label: "Common Core Math (CCSS.MATH)" },
+  { value: "NGSS", label: "Next Generation Science Standards (NGSS)" },
+  { value: "CUSTOM", label: "Custom (type below)" },
+];
+
+const STANDARD_COLORS: Record<string, { bg: string; text: string; border: string }> = {
+  "CCSS.ELA":  { bg: "oklch(0.16 0.06 250)", text: "oklch(0.70 0.18 250)", border: "oklch(0.28 0.10 250)" },
+  "CCSS.MATH": { bg: "oklch(0.16 0.06 185)", text: "oklch(0.70 0.18 185)", border: "oklch(0.28 0.10 185)" },
+  "NGSS":      { bg: "oklch(0.16 0.06 145)", text: "oklch(0.68 0.18 145)", border: "oklch(0.28 0.10 145)" },
+  "CUSTOM":    { bg: "oklch(0.16 0.04 60)",  text: "oklch(0.72 0.16 60)",  border: "oklch(0.28 0.08 60)"  },
+};
+
+function StandardTag({ standard }: { standard: string }) {
+  const c = STANDARD_COLORS[standard] ?? STANDARD_COLORS["CUSTOM"];
+  return (
+    <span style={{
+      display: "inline-flex", alignItems: "center", gap: "4px",
+      padding: "2px 8px", borderRadius: "4px", fontSize: "10px", fontWeight: 700,
+      background: c.bg, color: c.text, border: `1px solid ${c.border}`,
+      letterSpacing: "0.04em",
+    }}>
+      <Award size={10} />
+      {standard}
+    </span>
+  );
+}
 
 export default function Assignments() {
   const classrooms = useStore((s) => s.classrooms);
@@ -13,6 +44,7 @@ export default function Assignments() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [filterClass, setFilterClass] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
+  const [exportMenuOpen, setExportMenuOpen] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     classroomId: "",
@@ -21,11 +53,14 @@ export default function Assignments() {
     answerKey: "",
     rubric: "",
     dueDate: "",
+    standards: "",
+    customStandard: "",
   });
 
   function handleCreate() {
     if (!form.classroomId || !form.title || !form.question) return;
-    addAssignment({
+    const standardsValue = form.standards === "CUSTOM" ? form.customStandard : form.standards;
+    (addAssignment as any)({
       classroomId: form.classroomId,
       title: form.title,
       question: form.question,
@@ -34,8 +69,9 @@ export default function Assignments() {
       dueDate: form.dueDate || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
       gradedResponses: [],
       status: "active",
+      standards: standardsValue || undefined,
     });
-    setForm({ classroomId: "", title: "", question: "", answerKey: "", rubric: "", dueDate: "" });
+    setForm({ classroomId: "", title: "", question: "", answerKey: "", rubric: "", dueDate: "", standards: "", customStandard: "" });
     setShowCreate(false);
   }
 
@@ -46,7 +82,7 @@ export default function Assignments() {
   });
 
   return (
-    <div style={{ maxWidth: "1000px", margin: "0 auto" }}>
+    <div style={{ maxWidth: "1000px", margin: "0 auto" }} onClick={() => exportMenuOpen && setExportMenuOpen(null)}>
       {/* Header */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "24px" }}>
         <div>
@@ -57,12 +93,26 @@ export default function Assignments() {
             {assignments.length} total · {assignments.filter((a) => a.status === "graded").length} graded · {assignments.filter((a) => a.status === "active").length} active
           </p>
         </div>
-        <button
-          onClick={() => setShowCreate(!showCreate)}
-          style={{ display: "flex", alignItems: "center", gap: "6px", padding: "8px 16px", background: "linear-gradient(135deg, oklch(0.55 0.22 250), oklch(0.62 0.20 195))", border: "none", borderRadius: "7px", color: "white", fontSize: "13px", fontWeight: 600, cursor: "pointer" }}
-        >
-          <Plus size={15} /> New Assignment
-        </button>
+        <div style={{ display: "flex", gap: "8px" }}>
+          {/* Classroom-level export */}
+          {filterClass !== "all" && (() => {
+            const cls = classrooms.find((c) => c.id === filterClass);
+            return cls ? (
+              <button
+                onClick={() => exportClassroomCsv(cls, assignments)}
+                style={{ display: "flex", alignItems: "center", gap: "6px", padding: "8px 14px", background: "oklch(0.14 0.04 145)", border: "1px solid oklch(0.28 0.10 145)", borderRadius: "7px", color: "oklch(0.68 0.18 145)", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
+              >
+                <Download size={13} /> Export Class CSV
+              </button>
+            ) : null;
+          })()}
+          <button
+            onClick={() => setShowCreate(!showCreate)}
+            style={{ display: "flex", alignItems: "center", gap: "6px", padding: "8px 16px", background: "linear-gradient(135deg, oklch(0.55 0.22 250), oklch(0.62 0.20 195))", border: "none", borderRadius: "7px", color: "white", fontSize: "13px", fontWeight: 600, cursor: "pointer" }}
+          >
+            <Plus size={15} /> New Assignment
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -110,7 +160,7 @@ export default function Assignments() {
             <textarea value={form.question} onChange={(e) => setForm({ ...form, question: e.target.value })} placeholder="Enter the assignment question or prompt..." rows={3} style={textareaStyle} />
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px", marginBottom: "16px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px", marginBottom: "14px" }}>
             <div>
               <label style={labelStyle}>Answer Key</label>
               <textarea value={form.answerKey} onChange={(e) => setForm({ ...form, answerKey: e.target.value })} placeholder="Expected answer for AI grading..." rows={4} style={textareaStyle} />
@@ -119,6 +169,33 @@ export default function Assignments() {
               <label style={labelStyle}>Rubric (optional)</label>
               <textarea value={form.rubric} onChange={(e) => setForm({ ...form, rubric: e.target.value })} placeholder="Grading rubric or point breakdown..." rows={4} style={textareaStyle} />
             </div>
+          </div>
+
+          {/* Standards alignment */}
+          <div style={{ marginBottom: "16px" }}>
+            <label style={labelStyle}>Standards Alignment (optional)</label>
+            <div style={{ display: "flex", gap: "10px", alignItems: "flex-start" }}>
+              <select
+                value={form.standards}
+                onChange={(e) => setForm({ ...form, standards: e.target.value, customStandard: "" })}
+                style={{ ...selectStyle, minWidth: "260px" }}
+              >
+                {STANDARDS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
+              {form.standards === "CUSTOM" && (
+                <input
+                  value={form.customStandard}
+                  onChange={(e) => setForm({ ...form, customStandard: e.target.value })}
+                  placeholder="e.g. State Standard 7.ELA.3"
+                  style={{ ...inputStyle, flex: 1 }}
+                />
+              )}
+            </div>
+            {form.standards && form.standards !== "CUSTOM" && (
+              <p style={{ fontSize: "11px", color: "oklch(0.50 0.04 230)", marginTop: "6px" }}>
+                AI grading will evaluate responses against {form.standards} standards.
+              </p>
+            )}
           </div>
 
           <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
@@ -148,6 +225,7 @@ export default function Assignments() {
               acc[r.letterGrade] = (acc[r.letterGrade] || 0) + 1;
               return acc;
             }, {} as Record<string, number>);
+            const asgnStandard = (asgn as any).standards as string | undefined;
 
             return (
               <div key={asgn.id} style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: "10px", overflow: "hidden" }} className="glow-blue">
@@ -159,21 +237,57 @@ export default function Assignments() {
                     <ClipboardList size={18} color="oklch(0.65 0.18 145)" />
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "2px", flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}>
                       <span style={{ fontSize: "14px", fontWeight: 700, color: "oklch(0.88 0.04 230)" }}>{asgn.title}</span>
                       <StatusBadge status={asgn.status} />
+                      {asgnStandard && <StandardTag standard={asgnStandard} />}
                     </div>
                     <div style={{ fontSize: "12px", color: "oklch(0.48 0.04 230)" }}>
                       {cls?.name ?? "Unknown"} · Due {asgn.dueDate} · {asgn.gradedResponses.length} graded
                     </div>
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                     {avg !== null && (
                       <div style={{ textAlign: "right" }}>
                         <div style={{ fontSize: "18px", fontWeight: 700, color: avg >= 80 ? "oklch(0.68 0.20 145)" : avg >= 65 ? "oklch(0.75 0.18 60)" : "oklch(0.65 0.22 15)", fontFamily: "var(--font-mono)" }}>{avg}%</div>
                         <div style={{ fontSize: "10px", color: "oklch(0.42 0.04 230)" }}>class avg</div>
                       </div>
                     )}
+
+                    {/* Export button */}
+                    {asgn.gradedResponses.length > 0 && (
+                      <div style={{ position: "relative" }} onClick={(e) => e.stopPropagation()}>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); setExportMenuOpen(exportMenuOpen === asgn.id ? null : asgn.id); }}
+                          style={{ padding: "6px 10px", background: "oklch(0.14 0.04 145)", border: "1px solid oklch(0.26 0.08 145)", borderRadius: "6px", color: "oklch(0.65 0.18 145)", fontSize: "11px", fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: "4px" }}
+                        >
+                          <Download size={12} /> Export
+                        </button>
+                        {exportMenuOpen === asgn.id && (
+                          <div style={{ position: "absolute", right: 0, top: "calc(100% + 4px)", background: "oklch(0.14 0.025 250)", border: "1px solid oklch(0.22 0.03 250)", borderRadius: "8px", minWidth: "180px", zIndex: 50, overflow: "hidden" }}>
+                            <button
+                              onClick={() => { exportAssignmentCsv(asgn, cls?.name); setExportMenuOpen(null); }}
+                              style={{ width: "100%", padding: "10px 14px", background: "none", border: "none", color: "oklch(0.80 0.04 230)", fontSize: "12px", textAlign: "left", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
+                              onMouseEnter={(e) => (e.currentTarget.style.background = "oklch(0.18 0.03 250)")}
+                              onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                            >
+                              <Download size={12} /> This Assignment (CSV)
+                            </button>
+                            {cls && (
+                              <button
+                                onClick={() => { exportClassroomCsv(cls, assignments); setExportMenuOpen(null); }}
+                                style={{ width: "100%", padding: "10px 14px", background: "none", border: "none", borderTop: "1px solid oklch(0.18 0.02 250)", color: "oklch(0.80 0.04 230)", fontSize: "12px", textAlign: "left", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px" }}
+                                onMouseEnter={(e) => (e.currentTarget.style.background = "oklch(0.18 0.03 250)")}
+                                onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                              >
+                                <Download size={12} /> Full Class (CSV)
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {asgn.status !== "graded" && (
                       <Link href="/import-grade">
                         <button
@@ -190,6 +304,16 @@ export default function Assignments() {
 
                 {isExpanded && (
                   <div style={{ borderTop: "1px solid var(--border)", padding: "16px 20px" }}>
+                    {/* Standards banner */}
+                    {asgnStandard && (
+                      <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "10px 14px", background: "oklch(0.13 0.04 250)", border: "1px solid oklch(0.22 0.06 250)", borderRadius: "7px", marginBottom: "14px" }}>
+                        <Award size={14} color="oklch(0.65 0.18 250)" />
+                        <span style={{ fontSize: "12px", color: "oklch(0.70 0.04 230)" }}>
+                          Standards: <strong style={{ color: "oklch(0.80 0.10 250)" }}>{asgnStandard}</strong>
+                        </span>
+                      </div>
+                    )}
+
                     <div style={{ marginBottom: "14px" }}>
                       <div style={{ fontSize: "11px", fontWeight: 700, color: "oklch(0.50 0.04 230)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: "6px" }}>Question</div>
                       <div style={{ fontSize: "13px", color: "oklch(0.75 0.04 230)", lineHeight: 1.6, background: "oklch(0.11 0.018 250)", padding: "10px 14px", borderRadius: "6px" }}>{asgn.question}</div>
